@@ -1,0 +1,23 @@
+# Per-machine tools, compiler output and test evidence
+/venv/
+/.venv/
+/build/
+/cache/
+/dumps/
+/offline-cache/
+/offline-dumps/
+/logs/
+/results/
+/reference/
+/OpenTilIR/
+/llvm-as/
+/llvm-*/
+/opentile-pr-sources-*/
+*.tar.gz
+*.whl
+*.o
+*.so
+*.npubin
+__pycache__/
+.pytest_cache/
+*.py[cod]
