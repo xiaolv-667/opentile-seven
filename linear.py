@@ -69,3 +69,36 @@ def ssd(x, Bmat, dt, dA_cumsum, seq_idx=None):
         None if seq_idx is None else seq_idx.contiguous(), weighted, c, h, q, p, seq_idx is not None)
     B = Bmat.reshape(b*c, q, g, n).permute(0,2,3,1).reshape(b*c*g, n, q)
     return bmm(weighted.transpose(1,2), B).view(b,c,h,p,n)
+
+
+@triton.jit
+def _bmm_dyn(A, B, C, M, N, K, GROUP):
+    pid = tl.program_id(0)
+    nb_m = (M + 31) // 32
+    nb_n = (N + 31) // 32
+    batch = pid // (nb_m * nb_n)
+    mi = (pid // nb_n) % nb_m
+    ni = pid % nb_n
+    m = mi * 32 + tl.arange(0, 32)
+    n = ni * 32 + tl.arange(0, 32)
+    acc = tl.zeros((32, 32), tl.float32)
+    nk = (K + 31) // 32
+    for j in range(nk):
+        k = j * 32 + tl.arange(0, 32)
+        a = tl.load(A + (batch * M + m[:, None]) * K + k[None, :],
+                    (m[:, None] < M) & (k[None, :] < K), 0)
+        b = tl.load(B + ((batch // GROUP) * N + n[:, None]) * K + k[None, :],
+                    (n[:, None] < N) & (k[None, :] < K), 0)
+        acc += tl.dot(a, tl.trans(b))
+    tl.store(C + (batch * M + m[:, None]) * N + n[None, :], acc,
+             (m[:, None] < M) & (n[None, :] < N))
+
+
+def bmm_dyn(a, b, dtype=torch.float32):
+    batch, m, k = a.shape
+    g, n, kb = b.shape
+    assert batch % g == 0 and k == kb and a.dtype == b.dtype
+    out = torch.empty((batch, m, n), dtype=dtype, device=a.device)
+    grid = (batch * triton.cdiv(m, 32) * triton.cdiv(n, 32),)
+    _bmm_dyn[grid](a.contiguous(), b.contiguous(), out, m, n, k, batch // g)
+    return out
